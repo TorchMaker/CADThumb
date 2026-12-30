@@ -26,10 +26,10 @@ if errorlevel 1 (
   goto :fail
 )
 
-rem The shell reloads .dxf/.dwg associations via SHChangeNotify from the DLL.
+rem The shell reloads .dxf/.dwg/.stl/.step/.stp associations via SHChangeNotify from the DLL.
 ping -n 2 127.0.0.1 >nul
 echo Installed: %DEST%
-echo Open a folder with .dxf/.dwg files. If a folder was already open, press F5.
+echo Open a folder with .dxf/.dwg/.stl/.step/.stp files. If a folder was already open, press F5.
 if /i not "%~1"=="--quiet" pause
 exit /b 0
 

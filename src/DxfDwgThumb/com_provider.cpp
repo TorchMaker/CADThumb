@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// COM thumbnail handler for .dxf / .dwg files (per-user registration).
+// COM thumbnail handler for .dxf / .dwg / .stl / .step / .stp files (per-user registration).
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -26,6 +26,8 @@
 
 #include "cad_document.h"
 #include "cad_render.h"
+#include "model_document.h"
+#include "model_render.h"
 
 HINSTANCE g_hInst = nullptr;
 
@@ -33,7 +35,7 @@ namespace {
 
 const wchar_t* const kClsidStr = L"{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kThumbShellEx = L"{E357FCCD-A995-4576-B01F-234630154E96}";
-const wchar_t* const kCacheVersion = L"v2";
+const wchar_t* const kCacheVersion = L"v3";
 const wchar_t* const kBackupKey = L"Software\\DxfDwgThumb\\Backup";
 const wchar_t* const kClsidKey = L"Software\\Classes\\CLSID\\{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kClsidInprocKey =
@@ -132,6 +134,17 @@ bool IsDwgExtension(const std::wstring& path) {
     return ext == L".dwg";
 }
 
+enum class ModelKind { None, Stl, Step };
+
+ModelKind ModelKindForPath(const std::wstring& path) {
+    const std::size_t dot = path.find_last_of(L'.');
+    if (dot == std::wstring::npos) return ModelKind::None;
+    const std::wstring ext = LowerAscii(path.substr(dot));
+    if (ext == L".stl") return ModelKind::Stl;
+    if (ext == L".step" || ext == L".stp") return ModelKind::Step;
+    return ModelKind::None;
+}
+
 // ----------------------------- registry utils ------------------------------
 
 bool RegGetString(HKEY root, const wchar_t* subkey, const wchar_t* valueName,
@@ -222,8 +235,7 @@ std::wstring ExtShellExKey(const wchar_t* ext) {
     return std::wstring(L"Software\\Classes\\") + ext + L"\\ShellEx\\" + kThumbShellEx;
 }
 
-void BackupExistingHandler(HKEY backup, const wchar_t* ext, const wchar_t* prefix) {
-    (void)backup;
+void BackupExistingHandler(const wchar_t* ext, const wchar_t* prefix) {
     const std::wstring key = ExtShellExKey(ext);
     std::wstring prev;
     DWORD type = 0;
@@ -543,31 +555,52 @@ public:
             DeleteFileW(cacheFile.c_str());  // stale or corrupt cache entry
         }
 
-        cad::Document doc;
-        const bool preferDwg = IsDwgExtension(path);
-        if (!cad::ParseCad(bytes.data(), bytes.size(), preferDwg, doc)) {
-            return E_FAIL;
-        }
-
         HBITMAP hbm = nullptr;
-        if (cacheFile.empty()) {
-            if (!cad::RenderThumbnail(doc, size, &hbm)) return E_FAIL;
-        } else {
+        auto renderAndMaybeCache = [&](auto&& render, auto&& renderAndSave) -> bool {
+            if (cacheFile.empty()) return render(size, &hbm);
             wchar_t suffix[64];
             std::swprintf(suffix, std::size(suffix), L".tmp_%lu_%llu",
                           static_cast<unsigned long>(GetCurrentProcessId()),
                           static_cast<unsigned long long>(GetTickCount64()));
             const std::wstring tmp = cacheFile + suffix;
-            if (!cad::RenderThumbnailAndSave(doc, size, tmp.c_str(), &hbm)) {
+            if (!renderAndSave(size, tmp.c_str(), &hbm)) {
                 DeleteFileW(tmp.c_str());
-                return E_FAIL;
+                return false;
             }
             if (!MoveFileExW(tmp.c_str(), cacheFile.c_str(),
                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
                 DeleteFileW(tmp.c_str());
-            } else {
-                MaybePruneCache(cacheDir);
+                return false;
             }
+            MaybePruneCache(cacheDir);
+            return true;
+        };
+
+        const ModelKind modelKind = ModelKindForPath(path);
+        if (modelKind != ModelKind::None) {
+            cad::ModelDocument mdoc;
+            const bool parsed = modelKind == ModelKind::Stl
+                                    ? cad::ParseStl(bytes.data(), bytes.size(), mdoc)
+                                    : cad::ParseStep(bytes.data(), bytes.size(), mdoc);
+            if (!parsed) return E_FAIL;
+            const bool ok = renderAndMaybeCache(
+                [&](int s, HBITMAP* out) { return cad::RenderModelThumbnail(mdoc, s, out); },
+                [&](int s, const wchar_t* p, HBITMAP* out) {
+                    return cad::RenderModelThumbnailAndSave(mdoc, s, p, out);
+                });
+            if (!ok) return E_FAIL;
+        } else {
+            cad::Document doc;
+            const bool preferDwg = IsDwgExtension(path);
+            if (!cad::ParseCad(bytes.data(), bytes.size(), preferDwg, doc)) {
+                return E_FAIL;
+            }
+            const bool ok = renderAndMaybeCache(
+                [&](int s, HBITMAP* out) { return cad::RenderThumbnail(doc, s, out); },
+                [&](int s, const wchar_t* p, HBITMAP* out) {
+                    return cad::RenderThumbnailAndSave(doc, s, p, out);
+                });
+            if (!ok) return E_FAIL;
         }
         if (!hbm) return E_FAIL;
         *phbmp = hbm;
@@ -649,34 +682,38 @@ extern "C" HRESULT STDAPICALLTYPE DllCanUnloadNow() {
     return g_cDllRefs == 0 ? S_OK : S_FALSE;
 }
 
+const wchar_t* const kExts[] = {L".dxf", L".dwg", L".stl", L".step", L".stp"};
+const wchar_t* const kBackupPrefixes[] = {L"dxf", L"dwg", L"stl", L"step", L"stp"};
+
 extern "C" HRESULT STDAPICALLTYPE DllRegisterServer() {
     const std::wstring module = ModulePath();
     if (module.empty()) return E_FAIL;
 
-    // Backup any pre-existing per-user thumbnail handler once.
-    HKEY probe = nullptr;
-    const bool backupExists =
-        RegOpenKeyExW(HKEY_CURRENT_USER, kBackupKey, 0, KEY_READ, &probe) == ERROR_SUCCESS;
-    if (backupExists) RegCloseKey(probe);
-    if (!backupExists) {
-        HKEY backup = nullptr;
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, kBackupKey, 0, nullptr, 0, KEY_WRITE,
-                            nullptr, &backup, nullptr) == ERROR_SUCCESS) {
-            RegCloseKey(backup);
-            BackupExistingHandler(backup, L".dxf", L"dxf");
-            BackupExistingHandler(backup, L".dwg", L"dwg");
+    // Backup any pre-existing per-user thumbnail handler once per extension.
+    // Older installs only have backup values for .dxf/.dwg, so check each
+    // extension individually instead of assuming the backup key is complete.
+    HKEY backup = nullptr;
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, kBackupKey, 0, nullptr, 0, KEY_WRITE, nullptr,
+                        &backup, nullptr) != ERROR_SUCCESS) {
+        return E_FAIL;
+    }
+    RegCloseKey(backup);
+    for (std::size_t i = 0; i < std::size(kExts); ++i) {
+        DWORD dummy = 0;
+        const std::wstring hadName = std::wstring(kBackupPrefixes[i]) + L"_had";
+        if (!RegGetDword(HKEY_CURRENT_USER, kBackupKey, hadName.c_str(), &dummy)) {
+            BackupExistingHandler(kExts[i], kBackupPrefixes[i]);
         }
     }
 
     if (!RegSetString(HKEY_CURRENT_USER, kClsidKey, nullptr,
-                      L"DXF/DWG Thumbnail Provider")) {
+                      L"DXF/DWG/STL/STEP Thumbnail Provider")) {
         return E_FAIL;
     }
     if (!RegSetString(HKEY_CURRENT_USER, kClsidInprocKey, nullptr, module)) return E_FAIL;
     RegSetString(HKEY_CURRENT_USER, kClsidInprocKey, L"ThreadingModel", L"Apartment");
 
-    const wchar_t* exts[2] = {L".dxf", L".dwg"};
-    for (const wchar_t* ext : exts) {
+    for (const wchar_t* ext : kExts) {
         const std::wstring key = ExtShellExKey(ext);
         if (!RegSetString(HKEY_CURRENT_USER, key.c_str(), nullptr, kClsidStr)) {
             return E_FAIL;
@@ -688,8 +725,9 @@ extern "C" HRESULT STDAPICALLTYPE DllRegisterServer() {
 }
 
 extern "C" HRESULT STDAPICALLTYPE DllUnregisterServer() {
-    RestoreExistingHandler(L".dxf", L"dxf");
-    RestoreExistingHandler(L".dwg", L"dwg");
+    for (std::size_t i = 0; i < std::size(kExts); ++i) {
+        RestoreExistingHandler(kExts[i], kBackupPrefixes[i]);
+    }
     DeleteTree(HKEY_CURRENT_USER, kClsidKey);
     DeleteTree(HKEY_CURRENT_USER, L"Software\\DxfDwgThumb");
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);

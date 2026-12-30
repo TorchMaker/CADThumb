@@ -17,6 +17,9 @@ if exist "%DEST%" (
   reg delete "HKCU\Software\Classes\CLSID\{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}" /f >nul 2>&1
   reg delete "HKCU\Software\Classes\.dxf\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
   reg delete "HKCU\Software\Classes\.dwg\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
+  reg delete "HKCU\Software\Classes\.stl\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
+  reg delete "HKCU\Software\Classes\.step\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
+  reg delete "HKCU\Software\Classes\.stp\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
   reg delete "HKCU\Software\DxfDwgThumb" /f >nul 2>&1
 )
 

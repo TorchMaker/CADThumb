@@ -1,6 +1,8 @@
-# Rebuilds dist\DxfDwgThumb.dll from source.
+# Rebuilds dist\DxfDwgThumb.dll from source (DXF/DWG/STL/STEP).
+# MinGW-w64 path. The shipped dist DLL is built with the MSVC toolchain
+# (see README); both toolchains compile the same 5 application sources.
 # Requires a 64-bit MinGW-w64 GCC toolchain (g++, ar, strip) on PATH.
-# Tested with w64devkit x64 2.12.1.7 (GCC 16.2.0).
+# Tested with w64devkit x64 2.12.1.7 (GCC 16.2.0) for the DXF/DWG version.
 param(
     [string]$GxxPath = '',
     [string]$BuildDir = '',
@@ -78,6 +80,8 @@ $dllArgs = @(
     '-shared',
     (Join-Path $appSrc 'cad_parser.cpp'),
     (Join-Path $appSrc 'cad_render.cpp'),
+    (Join-Path $appSrc 'model_parser.cpp'),
+    (Join-Path $appSrc 'model_render.cpp'),
     (Join-Path $appSrc 'com_provider.cpp'),
     $libArchive,
     '-o', $OutFile,
