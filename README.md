@@ -2,7 +2,7 @@
 
 在文件夹里直接看到 `.dxf` / `.dwg` / `.stl` / `.step` / `.stp` 的内容缩略图（类似 SolidWorks 显示模型预览），不需要打开 CAD/切片/建模软件，也不是独立查看器。
 
-- 形态：单个原生 x64 COM DLL（`dist\DxfDwgThumb.dll`，5,368,832 字节≈5.1 MB，静态链接 C/C++ 运行库，不依赖 VC 运行库）。
+- 形态：单个原生 x64 COM DLL（`dist\DxfDwgThumb.dll`，5,405,184 字节≈5.15 MB，静态链接 C/C++ 运行库，不依赖 VC 运行库）。
 - 语言：C++17，GDI+ 抗锯齿渲染；[libdxfrw](third_party/libdxfrw) 解析 DXF/DWG，内置 STL/STEP 解析器。
 - 已安装：本机当前用户已安装并生效，注册在 `HKCU`（无需管理员权限、无需常驻进程，只在资源管理器请求缩略图时由系统 `prevhost.exe` 载入）。
 
@@ -26,12 +26,11 @@
 - 用户目录 `...\钣金\dxf\铝合金单色CoreXY单色\3MM` 下 10 个真实 DXF（`$ACADVER AC1015`，`ANSI_936`）在资源管理器大图标视图中全部显示图纸缩略图，修复后的连线正常。
 - libdxfrw 内置 DWG 样本（AC1012 / AC1015 / AC1021 / AC1027 / AC1032 等）在资源管理器中同样显示缩略图。
 - 真实 STL：`...\40线轨版\STL` 19 个与 `...\CNC` 2 个，共 21 个 `.STL`（二进制，1,680–24,236 三角面）全部渲染成功；资源管理器 `打印件` 文件夹大图标视图中 STL 均显示蓝灰色着色立体图。
-- 真实 STEP/STP：`...\40线轨版\CNC` 4 个 STEP、`...\尺寸\F1000\CNC` 9 个 STEP（含 3,017,956 字节 / 3,450 条曲线的 `打印头固定CNC一版.STEP`）全部渲染成功；另抽样 ERCF `5mm_Split_Coupler.step` 及 `...\客户\骰子\空白` 8 个 `.STP` 均成功；资源管理器 `CNC` 文件夹大图标视图同时显示 STEP 线框与相邻 STL 着色缩略图。
-- 上述两个文件夹 21 个 STL + 13 个 STEP 共 34 个真实文件批量测试 0 失败。
+- 真实 STEP/STP：`...\40线轨版\CNC` 4 个 STEP、`...\尺寸\F1000\CNC` 9 个 STEP（含 3,017,956 字节的 `打印头固定CNC一版.STEP`）全部渲染为与 STL 相同的蓝灰色着色实体；批量测试 `SY-800` 目录下全部 208 个 STEP/STP，206 个有效文件全部成功三角化并渲染（0 个回退线框），2 个 131/134 字节的占位文件按预期返回失败；另抽样 ERCF `5mm_Split_Coupler.step` 及 `...\客户\骰子\空白` 8 个 `.STP` 均成功。
+- 上述 13 个 CNC STEP、206 个有效 STEP 以及 COM/Shell 回归测试的 STL、DXF 均成功，0 失败。
 - ASCII STL 合成样本（4 三角面）解析渲染正常。
-- 资源管理器实测（256px）：STL 解析 0.2–1.8 ms，渲染约 13–135 ms；STEP 解析 0.4–92 ms，渲染约 12–49 ms（3 MB 样本解析 74–92 ms + 渲染 27–32 ms）；512px 下 STL 约 85–241 ms、STEP 约 25–42 ms。
-- 直接 COM 调用（STL/STEP/DXF 各 1 个）均返回 `S_OK`，256×256 32bpp；Shell `IShellItemImageFactory` 调用均返回 `S_OK`、256×256，首次含系统开销约 140–265 ms。
-- 损坏或不含可渲染几何的文件由 Shell 优雅返回失败，资源管理器回退为文件图标，不崩溃。
+- 256px 实测：13 个 CNC STEP 解析 3–15 ms（3 MB 大文件约 0.4–0.5 s），渲染 20–84 ms；大文件 256px 渲染约 80–120 ms；STL 解析 0.2–1.8 ms、渲染约 13–135 ms。直接 COM 与 Shell API 调用 STEP/磁铁/钢珠/STL/DXF 均返回 `S_OK`、256×256 着色缩略图（单文件首次含解析渲染约 30–550 ms，缓存命中约 30 ms）；已清理系统缩略图缓存并重启资源管理器使新缩略图生效。
+- 损坏、空文件或不含可渲染几何的文件由 Shell 优雅返回失败，资源管理器回退为文件图标，不崩溃。
 
 ## 支持范围
 
@@ -51,9 +50,10 @@
 ### STEP / STP
 
 - 格式：ISO-10303-21（AP203/AP214/AP242 等）DATA 段通用解析，不依赖特定 CAD 厂商。
-- 几何：提取每条 `EDGE_CURVE` 并采样为三维折线；支持 `LINE`、`CIRCLE`、`ELLIPSE`、`POLYLINE`、`TRIMMED_CURVE`、`BEZIER_CURVE`、`B_SPLINE_CURVE_WITH_KNOTS`，以及 complex 实体中的 `B_SPLINE_CURVE` + `B_SPLINE_CURVE_WITH_KNOTS` + `RATIONAL_B_SPLINE_CURVE`；支持 `AXIS2_PLACEMENT_3D`、`VERTEX_POINT`、`CARTESIAN_POINT`、`DIRECTION`、`VECTOR` 引用。
-- 上限：30,000 条曲线 / 1,500,000 个采样点；超出部分截断。
-- 渲染：GDI+ 抗锯齿等轴测线框；平板类零件（某一轴厚度接近 0）自动切换为正视图。
+- 几何：读取 `ADVANCED_FACE` / `FACE_OUTER_BOUND` / `FACE_BOUND` / `EDGE_LOOP` / `ORIENTED_EDGE` / `EDGE_CURVE`，把 B-rep 面三角化为实体网格：`PLANE` 面按带孔多边形（耳切法）三角化；`CYLINDRICAL_SURFACE` / `CONICAL_SURFACE` 按参数域网格细分；只含 `VERTEX_LOOP` 的完整 `SPHERICAL_SURFACE` 按经纬球生成网格。平面环会按面尺寸自适应简化（阈值约为面最大尺寸的 0.05%，仅剔除亚像素冗余点），大型多孔板（如 363 个孔的底板）仍保持快速。
+- 边曲线：提取每条 `EDGE_CURVE` 并采样为三维折线作为回退线框；支持 `LINE`、`CIRCLE`、`ELLIPSE`、`POLYLINE`、`TRIMMED_CURVE`、`SURFACE_CURVE` / `SEAM_CURVE` 包装曲线、`BEZIER_CURVE`、`B_SPLINE_CURVE_WITH_KNOTS`，以及 complex 实体中的 `B_SPLINE_CURVE` + `B_SPLINE_CURVE_WITH_KNOTS` + `RATIONAL_B_SPLINE_CURVE`；支持 `AXIS2_PLACEMENT_3D`、`VERTEX_POINT`、`CARTESIAN_POINT`、`DIRECTION`、`VECTOR` 引用。
+- 上限：30,000 条曲线 / 1,500,000 个采样点 / 300,000 个三角面；超出部分截断。
+- 渲染：与 STL 共用软件 z-buffer 正交等轴测实体着色（钢蓝色材质、双光源、双面法线、2× 超采样）；仅当整份模型没有任何成功三角化的面时，才回退为旧版 GDI+ 线框。
 
 ## 已知限制
 
@@ -61,8 +61,8 @@
 - DXF/DWG 三维实体（ACIS）、外部参照（XREF）、光栅图像、代理对象等不参与渲染；只显示可解析的二维几何。
 - 仅含 `MPOLYGON` 的极罕见 DWG 目前可能无输出并回退系统图标。
 - 旧代码页 Big5 的部分文本样本可能乱码（简体中文 ANSI_936 与 UTF-8/韩文 UHC 已验证正常）。
-- STEP 为线框预览（不含隐藏线消除，背面的边也会显示）；不解析装配级变换（`MAPPED_ITEM` / `ITEM_DEFINED_TRANSFORMATION`），带装配位移的 STEP 可能各零件在原位重叠；不渲染曲面着色。
-- 单文件上限 128 MB；极大或极复杂的图纸/模型首次渲染会变慢，超量几何会按上限截断（DXF/DWG 最多约 14 万条线段 / 2.4 万个填充，STL 25 万三角面，STEP 3 万条曲线）。
+- STEP 目前实体化支持平面、圆柱面、圆锥面与完整球面；B 样条曲面、环面等未支持曲面会被跳过（可能在该处留下空洞），若整份文件只有未支持曲面则回退为线框预览；不解析装配级变换（`MAPPED_ITEM` / `ITEM_DEFINED_TRANSFORMATION`），带装配位移的 STEP 可能各零件在原位重叠。带螺旋/螺纹的 B 样条曲面文件（如 ERCF `5mm_Split_Coupler`）螺纹区域细节不完整。
+- 单文件上限 128 MB；极大或极复杂的图纸/模型首次渲染会变慢，超量几何会按上限截断（DXF/DWG 最多约 14 万条线段 / 2.4 万个填充，STL 25 万三角面，STEP 3 万条曲线 / 30 万三角面）。
 
 ## 缓存
 
@@ -84,8 +84,8 @@ src/DxfDwgThumb/          扩展源码（GPL-2.0-or-later）
   cad_parser.cpp          libdxfrw 解析适配（DXF/DWG → 文档）
   cad_render.h / .cpp     几何展开、自动取景、GDI+ 渲染、PNG 缓存读写
   model_document.h        STL/STEP 模型数据结构（三角面 / 3D 曲线）
-  model_parser.cpp        STL（二进制+ASCII）与 STEP（ISO-10303-21 DATA）解析器
-  model_render.h / .cpp   STL 着色 z-buffer 渲染、STEP 等轴测线框渲染
+  model_parser.cpp        STL（二进制+ASCII）与 STEP（ISO-10303-21 DATA、B-rep 面三角化）解析器
+  model_render.h / .cpp   STL/STEP 着色 z-buffer 渲染、STEP 线框回退渲染
   DxfDwgThumb.def         MSVC 链接导出表（DllGetClassObject 等 4 个入口）
   com_provider.cpp        IThumbnailProvider (+ IInitializeWithStream/File/Item)、
                           工厂、HKCU 注册/备份/恢复、PNG 缓存、DllMain 与导出
@@ -100,7 +100,7 @@ scripts/build.ps1         从源码重建 dist\DxfDwgThumb.dll
 
 ## 从源码重建
 
-当前 `dist\DxfDwgThumb.dll` 使用 MSVC x64 构建（Visual Studio 18 Community，`cl` 19.51.36257，Windows SDK 10.0.26100.0；`/std:c++17 /O2 /MT /GL /Gy /Gw`，libdxfrw 全量静态归档后 `/LTCG /OPT:REF /OPT:ICF` 链接，导出由 `src\DxfDwgThumb\DxfDwgThumb.def` 控制），成品 5,368,832 字节。
+当前 `dist\DxfDwgThumb.dll` 使用 MSVC x64 构建（Visual Studio 18 Community，`cl` 19.51.36257，Windows SDK 10.0.26100.0；`/std:c++17 /O2 /MT /GL /Gy /Gw`，libdxfrw 全量静态归档后 `/LTCG /OPT:REF /OPT:ICF` 链接，导出由 `src\DxfDwgThumb\DxfDwgThumb.def` 控制），成品 5,405,184 字节。
 
 `scripts\build.ps1` 是 64 位 MinGW-w64 GCC 构建路径（已补入 `model_parser.cpp`、`model_render.cpp`；本轮成品由 MSVC 编译，未用 MinGW 重新验证）。在 PowerShell 7 中运行：
 

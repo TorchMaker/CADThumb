@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -19,6 +20,7 @@ constexpr double kTwoPi = 2.0 * kPi;
 constexpr std::uint32_t kMaxStlTriangles = 250000;
 constexpr std::size_t kMaxStepCurves = 30000;
 constexpr std::size_t kMaxStepPoints = 1500000;
+constexpr std::size_t kMaxStepTriangles = 300000;
 
 inline Vec3 operator+(const Vec3& a, const Vec3& b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
 inline Vec3 operator-(const Vec3& a, const Vec3& b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
@@ -181,8 +183,12 @@ bool WantedType(const std::string& t) {
     static const char* kTypes[] = {
         "CARTESIAN_POINT", "DIRECTION",        "VECTOR",          "AXIS2_PLACEMENT_3D",
         "LINE",            "CIRCLE",           "ELLIPSE",         "POLYLINE",
-        "TRIMMED_CURVE",   "BEZIER_CURVE",     "B_SPLINE_CURVE",  "B_SPLINE_CURVE_WITH_KNOTS",
+        "TRIMMED_CURVE",   "SURFACE_CURVE",    "SEAM_CURVE",
+        "BEZIER_CURVE",    "B_SPLINE_CURVE",   "B_SPLINE_CURVE_WITH_KNOTS",
         "RATIONAL_B_SPLINE_CURVE",             "VERTEX_POINT",    "EDGE_CURVE",
+        "ADVANCED_FACE",   "FACE_OUTER_BOUND", "FACE_BOUND",      "EDGE_LOOP",
+        "ORIENTED_EDGE",   "VERTEX_LOOP",      "PLANE",           "CYLINDRICAL_SURFACE",
+        "CONICAL_SURFACE", "SPHERICAL_SURFACE", "TOROIDAL_SURFACE",
     };
     for (const char* k : kTypes) {
         if (t == k) return true;
@@ -497,6 +503,414 @@ struct Frame {
     Vec3 z{0, 0, 1};
 };
 
+// --------------------------- STEP face meshing -----------------------------
+
+struct P2 {
+    double x = 0.0;
+    double y = 0.0;
+    Vec3 p3;
+};
+
+inline double Cross2(const P2& a, const P2& b, const P2& c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+inline bool Near2(const P2& a, const P2& b, double eps) {
+    return std::fabs(a.x - b.x) <= eps && std::fabs(a.y - b.y) <= eps;
+}
+
+double PolygonArea2(const std::vector<P2>& poly) {
+    double s = 0.0;
+    const std::size_t n = poly.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        const P2& a = poly[i];
+        const P2& b = poly[(i + 1) % n];
+        s += a.x * b.y - b.x * a.y;
+    }
+    return 0.5 * s;
+}
+
+bool PointInPoly(const std::vector<P2>& poly, const P2& q) {
+    bool inside = false;
+    const std::size_t n = poly.size();
+    for (std::size_t i = 0, j = n - 1; i < n; j = i++) {
+        const P2& a = poly[i];
+        const P2& b = poly[j];
+        if (((a.y > q.y) != (b.y > q.y)) &&
+            (q.x < (b.x - a.x) * (q.y - a.y) / (b.y - a.y) + a.x)) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+bool OnSegment2(const P2& a, const P2& b, const P2& p, double eps) {
+    return p.x >= std::min(a.x, b.x) - eps && p.x <= std::max(a.x, b.x) + eps &&
+           p.y >= std::min(a.y, b.y) - eps && p.y <= std::max(a.y, b.y) + eps &&
+           std::fabs(Cross2(a, b, p)) <= eps * std::max(1.0, std::fabs(b.x - a.x) + std::fabs(b.y - a.y));
+}
+
+bool SegmentsCross(const P2& a, const P2& b, const P2& c, const P2& d, double epsLen,
+                   double epsArea) {
+    const double d1 = Cross2(a, b, c);
+    const double d2 = Cross2(a, b, d);
+    const double d3 = Cross2(c, d, a);
+    const double d4 = Cross2(c, d, b);
+    if (((d1 > epsArea && d2 < -epsArea) || (d1 < -epsArea && d2 > epsArea)) &&
+        ((d3 > epsArea && d4 < -epsArea) || (d3 < -epsArea && d4 > epsArea))) {
+        return true;
+    }
+    if (std::fabs(d1) <= epsArea && OnSegment2(a, b, c, epsLen)) return true;
+    if (std::fabs(d2) <= epsArea && OnSegment2(a, b, d, epsLen)) return true;
+    if (std::fabs(d3) <= epsArea && OnSegment2(c, d, a, epsLen)) return true;
+    if (std::fabs(d4) <= epsArea && OnSegment2(c, d, b, epsLen)) return true;
+    return false;
+}
+
+bool PointInTriInclusive(const P2& a, const P2& b, const P2& c, const P2& p, double tol) {
+    const double c1 = Cross2(a, b, p);
+    const double c2 = Cross2(b, c, p);
+    const double c3 = Cross2(c, a, p);
+    return c1 >= -tol && c2 >= -tol && c3 >= -tol;
+}
+
+std::vector<P2> CleanLoop2D(std::vector<P2> in, double epsLen, double epsArea) {
+    std::vector<P2> a;
+    a.reserve(in.size());
+    for (const P2& p : in) {
+        if (a.empty() || !Near2(p, a.back(), epsLen)) a.push_back(p);
+    }
+    while (a.size() > 1 && Near2(a.front(), a.back(), epsLen)) a.pop_back();
+    for (int guard = 0; guard < 8 && a.size() >= 3; ++guard) {
+        std::vector<P2> b;
+        b.reserve(a.size());
+        bool changed = false;
+        const std::size_t n = a.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const P2& prev = a[(i + n - 1) % n];
+            const P2& cur = a[i];
+            const P2& next = a[(i + 1) % n];
+            if (Near2(cur, prev, epsLen) || Near2(cur, next, epsLen)) {
+                changed = true;
+                continue;
+            }
+            const double cr = Cross2(prev, cur, next);
+            const double dot = (cur.x - prev.x) * (next.x - cur.x) +
+                               (cur.y - prev.y) * (next.y - cur.y);
+            if (std::fabs(cr) <= epsArea && dot > 0.0) {
+                changed = true;
+                continue;
+            }
+            b.push_back(cur);
+        }
+        if (b.size() >= 3) {
+            a.swap(b);
+        } else {
+            break;
+        }
+        if (!changed) break;
+    }
+    return a;
+}
+
+std::vector<P2> SimplifyLoop2D(std::vector<P2> a, double tol, double epsLen) {
+    if (tol <= 0.0 || a.size() <= 3) return a;
+    const double tol2 = tol * tol;
+    for (int guard = 0; guard < 24; ++guard) {
+        const std::size_t n = a.size();
+        if (n <= 3) break;
+        std::vector<P2> b;
+        b.reserve(n);
+        bool changed = false;
+        bool prevRemoved = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            const P2& prev = a[(i + n - 1) % n];
+            const P2& cur = a[i];
+            const P2& next = a[(i + 1) % n];
+            if (Near2(cur, prev, epsLen) || Near2(cur, next, epsLen)) {
+                changed = true;
+                prevRemoved = true;
+                continue;
+            }
+            if (!prevRemoved) {
+                const double dx = next.x - prev.x;
+                const double dy = next.y - prev.y;
+                const double len2 = dx * dx + dy * dy;
+                if (len2 > 0.0) {
+                    const double t = ((cur.x - prev.x) * dx + (cur.y - prev.y) * dy) / len2;
+                    if (t > 0.0 && t < 1.0) {
+                        const double ex = cur.x - (prev.x + dx * t);
+                        const double ey = cur.y - (prev.y + dy * t);
+                        if (ex * ex + ey * ey <= tol2) {
+                            changed = true;
+                            prevRemoved = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+            b.push_back(cur);
+            prevRemoved = false;
+        }
+        if (b.size() >= 3) {
+            if (!changed) break;
+            a.swap(b);
+        } else {
+            break;
+        }
+    }
+    return a;
+}
+
+bool BridgeVisible(const P2& m, const P2& p, const std::vector<P2>& outer,
+                   const std::vector<std::vector<P2>>& holes, std::size_t firstHole,
+                   double epsLen, double epsArea) {
+    const auto incident = [&](const P2& a, const P2& b) {
+        return Near2(a, m, epsLen) || Near2(b, m, epsLen) ||
+               Near2(a, p, epsLen) || Near2(b, p, epsLen);
+    };
+    const std::size_t on = outer.size();
+    for (std::size_t i = 0; i < on; ++i) {
+        const P2& a = outer[i];
+        const P2& b = outer[(i + 1) % on];
+        if (incident(a, b)) continue;
+        if (SegmentsCross(m, p, a, b, epsLen, epsArea)) return false;
+    }
+    for (std::size_t hi = firstHole; hi < holes.size(); ++hi) {
+        const auto& h = holes[hi];
+        const std::size_t hn = h.size();
+        for (std::size_t i = 0; i < hn; ++i) {
+            const P2& a = h[i];
+            const P2& b = h[(i + 1) % hn];
+            if (incident(a, b)) continue;
+            if (SegmentsCross(m, p, a, b, epsLen, epsArea)) return false;
+        }
+    }
+    P2 mid{(m.x + p.x) * 0.5, (m.y + p.y) * 0.5, {}};
+    if (!PointInPoly(outer, mid)) return false;
+    for (std::size_t hi = 0; hi < holes.size(); ++hi) {
+        if (holes[hi].size() >= 3 && PointInPoly(holes[hi], mid)) return false;
+    }
+    return true;
+}
+
+bool ValidStepTriangle(const Vec3& a, const Vec3& b, const Vec3& c) {
+    if (!Finite(a) || !Finite(b) || !Finite(c)) return false;
+    const double area2 = Length(Cross(b - a, c - a));
+    if (!std::isfinite(area2)) return false;
+    const double scale = std::max({Length(b - a), Length(c - a), Length(c - b), 1e-12});
+    return area2 > scale * scale * 1e-12;
+}
+
+void EmitStepTriangle(ModelDocument& doc, std::size_t& budget, const Vec3& a, const Vec3& b,
+                      const Vec3& c) {
+    if (!ValidStepTriangle(a, b, c)) return;
+    if (budget == 0) {
+        doc.truncated = true;
+        return;
+    }
+    doc.triangles.push_back(ModelTri{a, b, c});
+    --budget;
+}
+
+void TriangulatePlanar(std::vector<P2> outer, std::vector<std::vector<P2>> holes, double epsLen,
+                       double epsArea, ModelDocument& doc, std::size_t& budget) {
+    if (outer.size() < 3) return;
+    if (PolygonArea2(outer) < 0.0) std::reverse(outer.begin(), outer.end());
+
+    for (std::size_t hi = 0; hi < holes.size(); ++hi) {
+        auto& h = holes[hi];
+        if (h.size() < 3) continue;
+        if (PolygonArea2(h) > 0.0) std::reverse(h.begin(), h.end());
+
+        std::size_t m = 0;
+        for (std::size_t i = 1; i < h.size(); ++i) {
+            if (h[i].x > h[m].x || (h[i].x == h[m].x && h[i].y > h[m].y)) m = i;
+        }
+        const P2 M = h[m];
+
+        std::vector<std::pair<double, std::size_t>> order;
+        order.reserve(outer.size());
+        for (std::size_t i = 0; i < outer.size(); ++i) {
+            const double dx = outer[i].x - M.x;
+            const double dy = outer[i].y - M.y;
+            order.emplace_back(dx * dx + dy * dy, i);
+        }
+        std::sort(order.begin(), order.end());
+        std::size_t bridge = static_cast<std::size_t>(-1);
+        for (const auto& cand : order) {
+            const P2& P = outer[cand.second];
+            if (Near2(M, P, epsLen)) continue;
+            if (BridgeVisible(M, P, outer, holes, hi, epsLen, epsArea)) {
+                bridge = cand.second;
+                break;
+            }
+        }
+        if (bridge == static_cast<std::size_t>(-1)) {
+            for (const auto& cand : order) {
+                if (!Near2(M, outer[cand.second], epsLen)) {
+                    bridge = cand.second;
+                    break;
+                }
+            }
+        }
+        if (bridge == static_cast<std::size_t>(-1)) continue;
+
+        std::vector<P2> merged;
+        merged.reserve(outer.size() + h.size() + 2);
+        for (std::size_t i = 0; i <= bridge; ++i) merged.push_back(outer[i]);
+        for (std::size_t k = 0; k < h.size(); ++k) merged.push_back(h[(m + k) % h.size()]);
+        merged.push_back(h[m]);
+        merged.push_back(outer[bridge]);
+        for (std::size_t i = bridge + 1; i < outer.size(); ++i) merged.push_back(outer[i]);
+        outer.swap(merged);
+    }
+
+    if (PolygonArea2(outer) < 0.0) std::reverse(outer.begin(), outer.end());
+    std::vector<P2> poly = std::move(outer);
+    const int n0 = static_cast<int>(poly.size());
+    if (n0 < 3) return;
+    std::vector<int> prev(static_cast<std::size_t>(n0));
+    std::vector<int> next(static_cast<std::size_t>(n0));
+    std::vector<unsigned char> alive(static_cast<std::size_t>(n0), 1);
+    for (int i = 0; i < n0; ++i) {
+        prev[static_cast<std::size_t>(i)] = (i + n0 - 1) % n0;
+        next[static_cast<std::size_t>(i)] = (i + 1) % n0;
+    }
+    const auto isEar = [&](int i) -> bool {
+        const int ip = prev[static_cast<std::size_t>(i)];
+        const int in = next[static_cast<std::size_t>(i)];
+        if (ip == in) return false;
+        const P2& a = poly[static_cast<std::size_t>(ip)];
+        const P2& b = poly[static_cast<std::size_t>(i)];
+        const P2& c = poly[static_cast<std::size_t>(in)];
+        if (Cross2(a, b, c) <= epsArea) return false;
+        const double minx = std::min({a.x, b.x, c.x}) - epsLen;
+        const double maxx = std::max({a.x, b.x, c.x}) + epsLen;
+        const double miny = std::min({a.y, b.y, c.y}) - epsLen;
+        const double maxy = std::max({a.y, b.y, c.y}) + epsLen;
+        int j = next[static_cast<std::size_t>(in)];
+        while (j != ip) {
+            const P2& p = poly[static_cast<std::size_t>(j)];
+            if (p.x >= minx && p.x <= maxx && p.y >= miny && p.y <= maxy &&
+                !Near2(p, a, epsLen) && !Near2(p, b, epsLen) && !Near2(p, c, epsLen) &&
+                PointInTriInclusive(a, b, c, p, epsArea)) {
+                return false;
+            }
+            j = next[static_cast<std::size_t>(j)];
+        }
+        return true;
+    };
+    const auto unlink = [&](int i) {
+        const int ip = prev[static_cast<std::size_t>(i)];
+        const int in = next[static_cast<std::size_t>(i)];
+        next[static_cast<std::size_t>(ip)] = in;
+        prev[static_cast<std::size_t>(in)] = ip;
+        alive[static_cast<std::size_t>(i)] = 0;
+    };
+    const auto emitFan = [&]() {
+        int start = -1;
+        for (int i = 0; i < n0; ++i) {
+            if (alive[static_cast<std::size_t>(i)]) {
+                start = i;
+                break;
+            }
+        }
+        if (start < 0) return;
+        int a = start;
+        int b = next[static_cast<std::size_t>(a)];
+        int c = next[static_cast<std::size_t>(b)];
+        while (c != a) {
+            EmitStepTriangle(doc, budget, poly[static_cast<std::size_t>(a)].p3,
+                             poly[static_cast<std::size_t>(b)].p3,
+                             poly[static_cast<std::size_t>(c)].p3);
+            b = c;
+            c = next[static_cast<std::size_t>(c)];
+        }
+    };
+
+    std::vector<int> ears;
+    ears.reserve(static_cast<std::size_t>(n0));
+    for (int i = 0; i < n0; ++i) {
+        if (isEar(i)) ears.push_back(i);
+    }
+    int remaining = n0;
+    std::size_t guard = static_cast<std::size_t>(n0) * 32 + 2048;
+    while (remaining > 3 && guard-- > 0) {
+        if (ears.empty()) {
+            for (int i = 0; i < n0; ++i) {
+                if (alive[static_cast<std::size_t>(i)] && isEar(i)) ears.push_back(i);
+            }
+            if (ears.empty()) {
+                bool removed = false;
+                for (int i = 0; i < n0 && remaining > 3; ++i) {
+                    if (!alive[static_cast<std::size_t>(i)]) continue;
+                    const int ip = prev[static_cast<std::size_t>(i)];
+                    const int in = next[static_cast<std::size_t>(i)];
+                    if (Near2(poly[static_cast<std::size_t>(i)],
+                              poly[static_cast<std::size_t>(ip)], epsLen) ||
+                        Near2(poly[static_cast<std::size_t>(i)],
+                              poly[static_cast<std::size_t>(in)], epsLen) ||
+                        std::fabs(Cross2(poly[static_cast<std::size_t>(ip)],
+                                         poly[static_cast<std::size_t>(i)],
+                                         poly[static_cast<std::size_t>(in)])) <= epsArea) {
+                        unlink(i);
+                        --remaining;
+                        removed = true;
+                    }
+                }
+                if (remaining <= 3) break;
+                if (!removed) {
+                    emitFan();
+                    return;
+                }
+                continue;
+            }
+        }
+        int ear = -1;
+        while (!ears.empty()) {
+            const int cand = ears.back();
+            ears.pop_back();
+            if (alive[static_cast<std::size_t>(cand)] && isEar(cand)) {
+                ear = cand;
+                break;
+            }
+        }
+        if (ear < 0) continue;
+        const int ip = prev[static_cast<std::size_t>(ear)];
+        const int in = next[static_cast<std::size_t>(ear)];
+        EmitStepTriangle(doc, budget, poly[static_cast<std::size_t>(ip)].p3,
+                         poly[static_cast<std::size_t>(ear)].p3,
+                         poly[static_cast<std::size_t>(in)].p3);
+        unlink(ear);
+        --remaining;
+        if (remaining > 3) {
+            if (alive[static_cast<std::size_t>(ip)] && isEar(ip)) ears.push_back(ip);
+            if (alive[static_cast<std::size_t>(in)] && isEar(in)) ears.push_back(in);
+        }
+    }
+    if (remaining == 3) {
+        int a = -1;
+        for (int i = 0; i < n0; ++i) {
+            if (alive[static_cast<std::size_t>(i)]) {
+                a = i;
+                break;
+            }
+        }
+        if (a >= 0) {
+            const int b = next[static_cast<std::size_t>(a)];
+            const int c = next[static_cast<std::size_t>(b)];
+            if (c != a) {
+                EmitStepTriangle(doc, budget, poly[static_cast<std::size_t>(a)].p3,
+                                 poly[static_cast<std::size_t>(b)].p3,
+                                 poly[static_cast<std::size_t>(c)].p3);
+            }
+        }
+    } else if (remaining > 3) {
+        emitFan();
+    }
+}
+
 class StepReader {
 public:
     explicit StepReader(std::unordered_map<int, SEntity>& ents) : ents_(ents) {}
@@ -745,8 +1159,8 @@ public:
         double a2 = hasV2 ? angleOf(v2) : 0.0;
         double delta = kTwoPi;
         if (full) {
-            a1 = 0.0;
-            delta = kTwoPi;
+            a1 = hasV1 ? angleOf(v1) : 0.0;
+            delta = sameSense ? kTwoPi : -kTwoPi;
         } else if (sameSense) {
             delta = a2 - a1;
             while (delta <= 1e-10) delta += kTwoPi;
@@ -786,8 +1200,8 @@ public:
         double a2 = hasV2 ? angleOf(v2) : 0.0;
         double delta = kTwoPi;
         if (full) {
-            a1 = 0.0;
-            delta = kTwoPi;
+            a1 = hasV1 ? angleOf(v1) : 0.0;
+            delta = sameSense ? kTwoPi : -kTwoPi;
         } else if (sameSense) {
             delta = a2 - a1;
             while (delta <= 1e-10) delta += kTwoPi;
@@ -843,6 +1257,17 @@ public:
             const int basis = AsRef(Arg(ce, 1));
             return SampleCurve(basis, hasV1, v1, hasV2, v2, sameSense, out, depth + 1);
         }
+        if (ce->type == "SURFACE_CURVE" || ce->type == "SEAM_CURVE") {
+            const int basis = AsRef(Arg(ce, 1));
+            if (basis > 0) {
+                return SampleCurve(basis, hasV1, v1, hasV2, v2, sameSense, out, depth + 1);
+            }
+            if (hasV1 && hasV2) {
+                out = {v1, v2};
+                return true;
+            }
+            return false;
+        }
         if (ce->type == "POLYLINE") {
             const std::vector<SVal>* refs = AsList(Arg(ce, 1));
             std::vector<Vec3> ctrl;
@@ -881,30 +1306,279 @@ public:
         return false;
     }
 
-    void AddEdgeCurve(const SEntity& edge, std::size_t& pointBudget, ModelDocument& doc) const {
-        if (edge.type != "EDGE_CURVE" || edge.args.size() < 5) return;
+    bool SampleEdgeCurveEntity(const SEntity& edge, std::vector<Vec3>& pts) const {
+        pts.clear();
+        if (edge.type != "EDGE_CURVE" || edge.args.size() < 5) return false;
         Vec3 v1, v2;
         const bool hasV1 = Vertex(AsRef(Arg(&edge, 1)), v1);
         const bool hasV2 = Vertex(AsRef(Arg(&edge, 2)), v2);
         const int curveId = AsRef(Arg(&edge, 3));
         const bool sameSense = AsBool(Arg(&edge, 4), true);
-        std::vector<Vec3> pts;
-        if (!SampleCurve(curveId, hasV1, v1, hasV2, v2, sameSense, pts)) return;
-        // Remove consecutive duplicate points.
-        std::vector<Vec3> clean;
-        clean.reserve(pts.size());
-        for (const Vec3& p : pts) {
+        std::vector<Vec3> raw;
+        if (!SampleCurve(curveId, hasV1, v1, hasV2, v2, sameSense, raw)) return false;
+        pts.reserve(raw.size());
+        for (const Vec3& p : raw) {
             if (!Finite(p)) continue;
-            if (!clean.empty() && Length(p - clean.back()) < 1e-10) continue;
-            clean.push_back(p);
+            if (!pts.empty() && Length(p - pts.back()) < 1e-10) continue;
+            pts.push_back(p);
         }
-        if (clean.size() < 2) return;
-        if (doc.curves.size() >= kMaxStepCurves || pointBudget < clean.size()) {
+        return pts.size() >= 2;
+    }
+
+    bool SampleEdgeCurveById(int edgeId, std::vector<Vec3>& pts) const {
+        const SEntity* edge = Find(edgeId);
+        return edge && SampleEdgeCurveEntity(*edge, pts);
+    }
+
+    void AddEdgeCurve(const SEntity& edge, std::size_t& pointBudget, ModelDocument& doc) const {
+        std::vector<Vec3> pts;
+        if (!SampleEdgeCurveEntity(edge, pts)) return;
+        if (doc.curves.size() >= kMaxStepCurves || pointBudget < pts.size()) {
             doc.truncated = true;
             return;
         }
-        pointBudget -= clean.size();
-        doc.curves.push_back(ModelCurve{std::move(clean)});
+        pointBudget -= pts.size();
+        doc.curves.push_back(ModelCurve{std::move(pts)});
+    }
+
+    bool BuildLoop(int loopId, std::vector<Vec3>& out) const {
+        out.clear();
+        const SEntity* loop = Find(loopId);
+        if (!loop || loop->type != "EDGE_LOOP") return false;
+        const std::vector<SVal>* refs = AsList(Arg(loop, 1));
+        if (!refs) return false;
+        for (const SVal& r : *refs) {
+            const SEntity* oe = Find(AsRef(&r));
+            if (!oe || oe->type != "ORIENTED_EDGE" || oe->args.size() < 5) continue;
+            const int edgeId = AsRef(Arg(oe, 3));
+            const bool forward = AsBool(Arg(oe, 4), true);
+            std::vector<Vec3> ep;
+            if (!SampleEdgeCurveById(edgeId, ep)) continue;
+            if (!forward) std::reverse(ep.begin(), ep.end());
+            for (const Vec3& p : ep) {
+                if (out.empty() || Length(p - out.back()) > 1e-8) out.push_back(p);
+            }
+        }
+        if (out.size() >= 2 && Length(out.front() - out.back()) < 1e-7) out.pop_back();
+        return out.size() >= 3;
+    }
+
+    struct FaceLoop {
+        bool outer = false;
+        std::vector<Vec3> pts;
+    };
+
+    void AddPlanarFace(const SEntity& surf, const std::vector<FaceLoop>& loops,
+                       std::size_t& triBudget, ModelDocument& doc) const {
+        Frame f;
+        if (!Placement(AsRef(Arg(&surf, 1)), f)) return;
+        std::vector<std::vector<P2>> proj(loops.size());
+        double minx = std::numeric_limits<double>::infinity();
+        double miny = std::numeric_limits<double>::infinity();
+        double maxx = -std::numeric_limits<double>::infinity();
+        double maxy = -std::numeric_limits<double>::infinity();
+        bool any = false;
+        for (std::size_t i = 0; i < loops.size(); ++i) {
+            proj[i].reserve(loops[i].pts.size());
+            for (const Vec3& p : loops[i].pts) {
+                const Vec3 d = p - f.o;
+                P2 q;
+                q.x = Dot(d, f.x);
+                q.y = Dot(d, f.y);
+                q.p3 = p;
+                proj[i].push_back(q);
+                minx = std::min(minx, q.x);
+                maxx = std::max(maxx, q.x);
+                miny = std::min(miny, q.y);
+                maxy = std::max(maxy, q.y);
+                any = true;
+            }
+        }
+        if (!any) return;
+        const double diag = std::hypot(maxx - minx, maxy - miny);
+        const double epsLen = std::max(1e-9, diag * 1e-8);
+        const double epsArea = std::max(1e-12, diag * diag * 1e-12);
+        const double simplifyTol = std::max(epsLen * 4.0, diag * 5e-4);
+        for (auto& poly : proj) {
+            poly = CleanLoop2D(std::move(poly), epsLen, epsArea);
+            poly = SimplifyLoop2D(std::move(poly), simplifyTol, epsLen);
+        }
+
+        std::size_t outerIdx = static_cast<std::size_t>(-1);
+        double bestOuter = -1.0;
+        for (std::size_t i = 0; i < proj.size(); ++i) {
+            if (proj[i].size() < 3) continue;
+            const double a = std::fabs(PolygonArea2(proj[i]));
+            if (loops[i].outer && a > bestOuter) {
+                bestOuter = a;
+                outerIdx = i;
+            }
+        }
+        if (outerIdx == static_cast<std::size_t>(-1)) {
+            bestOuter = -1.0;
+            for (std::size_t i = 0; i < proj.size(); ++i) {
+                if (proj[i].size() < 3) continue;
+                const double a = std::fabs(PolygonArea2(proj[i]));
+                if (a > bestOuter) {
+                    bestOuter = a;
+                    outerIdx = i;
+                }
+            }
+        }
+        if (outerIdx == static_cast<std::size_t>(-1)) return;
+
+        std::vector<P2> outerPoly = std::move(proj[outerIdx]);
+        std::vector<std::vector<P2>> holes;
+        for (std::size_t i = 0; i < proj.size(); ++i) {
+            if (i == outerIdx || proj[i].size() < 3) continue;
+            if (std::fabs(PolygonArea2(proj[i])) <= epsArea) continue;
+            holes.push_back(std::move(proj[i]));
+        }
+        TriangulatePlanar(std::move(outerPoly), std::move(holes), epsLen, epsArea, doc, triBudget);
+    }
+
+    void AddRevolvedFace(const SEntity& surf, const std::vector<FaceLoop>& loops, bool cone,
+                         double modelScale, std::size_t& triBudget, ModelDocument& doc) const {
+        Frame f;
+        if (!Placement(AsRef(Arg(&surf, 1)), f)) return;
+        const double r0 = AsNum(Arg(&surf, 2), 0.0);
+        if (!(r0 > 1e-12) || !std::isfinite(r0)) return;
+        double tanA = 0.0;
+        if (cone) {
+            const double alpha = AsNum(Arg(&surf, 3), 0.0);
+            if (!std::isfinite(alpha) || std::fabs(alpha) >= 1.5) return;
+            tanA = std::tan(alpha);
+        }
+
+        std::vector<double> angles;
+        double vmin = std::numeric_limits<double>::infinity();
+        double vmax = -std::numeric_limits<double>::infinity();
+        for (const FaceLoop& l : loops) {
+            for (const Vec3& p : l.pts) {
+                const Vec3 d = p - f.o;
+                const double v = Dot(d, f.z);
+                double a = std::atan2(Dot(d, f.y), Dot(d, f.x));
+                if (a < 0.0) a += kTwoPi;
+                angles.push_back(a);
+                vmin = std::min(vmin, v);
+                vmax = std::max(vmax, v);
+            }
+        }
+        if (angles.empty() || !(vmax > vmin + 1e-9)) return;
+        std::sort(angles.begin(), angles.end());
+        std::vector<double> uniq;
+        uniq.reserve(angles.size());
+        for (double a : angles) {
+            if (uniq.empty() || a - uniq.back() > 1e-5) uniq.push_back(a);
+        }
+        if (uniq.size() < 2) return;
+
+        double maxGap = -1.0;
+        std::size_t gapAfter = 0;
+        const std::size_t n = uniq.size();
+        for (std::size_t i = 0; i < n; ++i) {
+            const double next = (i + 1 < n) ? uniq[i + 1] : uniq[0] + kTwoPi;
+            const double gap = next - uniq[i];
+            if (gap > maxGap) {
+                maxGap = gap;
+                gapAfter = i;
+            }
+        }
+        double span = kTwoPi;
+        double thetaStart = 0.0;
+        if (maxGap >= 0.25) {
+            span = kTwoPi - maxGap;
+            thetaStart = uniq[(gapAfter + 1) % n];
+        }
+        if (!(span > 1e-4)) return;
+
+        const double rMin = r0 + vmin * tanA;
+        const double rMax = r0 + vmax * tanA;
+        if (!(rMin > 1e-9) || !(rMax > 1e-9) || !std::isfinite(rMin) || !std::isfinite(rMax)) {
+            return;
+        }
+        const double radiusMax = std::max(rMin, rMax);
+        const double ratio = std::clamp(radiusMax / std::max(modelScale, 1e-9), 0.0, 0.5);
+        const int turnSegs = std::clamp(static_cast<int>(std::lround(ratio * 320.0)), 20, 64);
+        const int cols = std::clamp(static_cast<int>(std::ceil(turnSegs * span / kTwoPi)), 6, 64);
+
+        const auto pointAt = [&](double theta, double v) {
+            double r = r0 + v * tanA;
+            if (r < 1e-9) r = 1e-9;
+            return f.o + f.z * v + f.x * (std::cos(theta) * r) + f.y * (std::sin(theta) * r);
+        };
+        for (int j = 0; j < cols; ++j) {
+            const double t0 = thetaStart + span * static_cast<double>(j) / cols;
+            const double t1 = thetaStart + span * static_cast<double>(j + 1) / cols;
+            const Vec3 p00 = pointAt(t0, vmin);
+            const Vec3 p01 = pointAt(t0, vmax);
+            const Vec3 p10 = pointAt(t1, vmin);
+            const Vec3 p11 = pointAt(t1, vmax);
+            EmitStepTriangle(doc, triBudget, p00, p10, p11);
+            EmitStepTriangle(doc, triBudget, p00, p11, p01);
+        }
+    }
+
+    void AddSphericalFace(const SEntity& surf, std::size_t& triBudget,
+                          ModelDocument& doc) const {
+        Frame f;
+        if (!Placement(AsRef(Arg(&surf, 1)), f)) return;
+        const double r = AsNum(Arg(&surf, 2), 0.0);
+        if (!(r > 1e-12) || !std::isfinite(r)) return;
+        constexpr int kSegU = 32;
+        constexpr int kSegV = 16;
+        const auto pointAt = [&](int iv, int iu) {
+            const double phi = -0.5 * kPi + kPi * static_cast<double>(iv) / kSegV;
+            const double theta = kTwoPi * static_cast<double>(iu) / kSegU;
+            const double c = std::cos(phi);
+            return f.o + f.x * (r * c * std::cos(theta)) + f.y * (r * c * std::sin(theta)) +
+                   f.z * (r * std::sin(phi));
+        };
+        for (int iv = 0; iv < kSegV; ++iv) {
+            for (int iu = 0; iu < kSegU; ++iu) {
+                const Vec3 p00 = pointAt(iv, iu);
+                const Vec3 p10 = pointAt(iv, iu + 1);
+                const Vec3 p01 = pointAt(iv + 1, iu);
+                const Vec3 p11 = pointAt(iv + 1, iu + 1);
+                EmitStepTriangle(doc, triBudget, p00, p10, p11);
+                EmitStepTriangle(doc, triBudget, p00, p11, p01);
+            }
+        }
+    }
+
+    void AddFace(const SEntity& face, double modelScale, std::size_t& triBudget,
+                 ModelDocument& doc) const {
+        if (face.type != "ADVANCED_FACE" || face.args.size() < 3) return;
+        const std::vector<SVal>* brefs = AsList(Arg(&face, 1));
+        if (!brefs) return;
+        const SEntity* surf = Find(AsRef(Arg(&face, 2)));
+        if (!surf) return;
+        std::vector<FaceLoop> loops;
+        for (const SVal& r : *brefs) {
+            const SEntity* be = Find(AsRef(&r));
+            if (!be) continue;
+            bool outer = false;
+            if (be->type == "FACE_OUTER_BOUND") {
+                outer = true;
+            } else if (be->type != "FACE_BOUND") {
+                continue;
+            }
+            FaceLoop fl;
+            fl.outer = outer;
+            if (!BuildLoop(AsRef(Arg(be, 1)), fl.pts)) continue;
+            loops.push_back(std::move(fl));
+        }
+        if (loops.empty()) {
+            if (surf->type == "SPHERICAL_SURFACE") AddSphericalFace(*surf, triBudget, doc);
+            return;
+        }
+        if (surf->type == "PLANE") {
+            AddPlanarFace(*surf, loops, triBudget, doc);
+        } else if (surf->type == "CYLINDRICAL_SURFACE") {
+            AddRevolvedFace(*surf, loops, false, modelScale, triBudget, doc);
+        } else if (surf->type == "CONICAL_SURFACE") {
+            AddRevolvedFace(*surf, loops, true, modelScale, triBudget, doc);
+        }
     }
 
 private:
@@ -988,7 +1662,42 @@ bool ParseStep(const std::uint8_t* data, std::size_t size, ModelDocument& doc) {
             reader.AddEdgeCurve(kv.second, pointBudget, doc);
         }
     }
-    if (doc.curves.empty()) {
+    // Tessellate B-rep faces (planar + cylindrical/conical + full spheres) into
+    // triangles so STEP can reuse the same solid z-buffer renderer as STL.
+    // Unsupported surfaces are skipped; if nothing was tessellated, the renderer
+    // falls back to the sampled edge wireframe.
+    double minx = std::numeric_limits<double>::infinity();
+    double miny = std::numeric_limits<double>::infinity();
+    double minz = std::numeric_limits<double>::infinity();
+    double maxx = -std::numeric_limits<double>::infinity();
+    double maxy = -std::numeric_limits<double>::infinity();
+    double maxz = -std::numeric_limits<double>::infinity();
+    for (const auto& c : doc.curves) {
+        for (const Vec3& p : c.pts) {
+            minx = std::min(minx, p.x);
+            maxx = std::max(maxx, p.x);
+            miny = std::min(miny, p.y);
+            maxy = std::max(maxy, p.y);
+            minz = std::min(minz, p.z);
+            maxz = std::max(maxz, p.z);
+        }
+    }
+    double modelScale = std::max(maxx - minx, std::max(maxy - miny, maxz - minz));
+    if (!std::isfinite(modelScale) || modelScale <= 1e-9) modelScale = 1.0;
+
+    std::vector<const SEntity*> faces;
+    faces.reserve(1024);
+    for (const auto& kv : ents) {
+        if (kv.second.type == "ADVANCED_FACE") faces.push_back(&kv.second);
+    }
+    std::sort(faces.begin(), faces.end(),
+              [](const SEntity* a, const SEntity* b) { return a->id < b->id; });
+    std::size_t triBudget = kMaxStepTriangles;
+    for (const SEntity* face : faces) {
+        reader.AddFace(*face, modelScale, triBudget, doc);
+    }
+
+    if (doc.curves.empty() && doc.triangles.empty()) {
         doc = ModelDocument{};
         return false;
     }

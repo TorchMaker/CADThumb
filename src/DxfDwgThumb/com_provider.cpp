@@ -35,7 +35,7 @@ namespace {
 
 const wchar_t* const kClsidStr = L"{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kThumbShellEx = L"{E357FCCD-A995-4576-B01F-234630154E96}";
-const wchar_t* const kCacheVersion = L"v3";
+const wchar_t* const kCacheVersion = L"v4";
 const wchar_t* const kBackupKey = L"Software\\DxfDwgThumb\\Backup";
 const wchar_t* const kClsidKey = L"Software\\Classes\\CLSID\\{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kClsidInprocKey =
