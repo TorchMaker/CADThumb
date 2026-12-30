@@ -1,4 +1,4 @@
-LIBRARY DxfDwgThumb
+LIBRARY CADThumb
 EXPORTS
     DllGetClassObject PRIVATE
     DllCanUnloadNow PRIVATE

@@ -1,4 +1,4 @@
-# Rebuilds dist\DxfDwgThumb.dll from source (DXF/DWG/STL/STEP).
+# Rebuilds dist\CADThumb.dll from source (DXF/DWG/STL/STEP).
 # MinGW-w64 path. The shipped dist DLL is built with the MSVC toolchain
 # (see README); both toolchains compile the same 5 application sources.
 # Requires a 64-bit MinGW-w64 GCC toolchain (g++, ar, strip) on PATH.
@@ -12,7 +12,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 if (-not $BuildDir) { $BuildDir = Join-Path $root 'build' }
-if (-not $OutFile) { $OutFile = Join-Path $root 'dist\DxfDwgThumb.dll' }
+if (-not $OutFile) { $OutFile = Join-Path $root 'dist\CADThumb.dll' }
 
 if ($GxxPath) {
     $gxx = (Resolve-Path $GxxPath).Path
@@ -71,7 +71,7 @@ if (-not (Test-Path $libArchive)) {
     Write-Host "libdxfrw built in $([int]$sw.Elapsed.TotalSeconds)s."
 }
 
-$appSrc = Join-Path $root 'src\DxfDwgThumb'
+$appSrc = Join-Path $root 'src\CADThumb'
 New-Item -ItemType Directory -Force -Path (Split-Path $OutFile) | Out-Null
 $dllArgs = @(
     '-std=c++17', '-O2', '-ffunction-sections', '-fdata-sections',

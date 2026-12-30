@@ -1,7 +1,7 @@
 @echo off
 setlocal
-set "DESTDIR=%LOCALAPPDATA%\DxfDwgThumb"
-set "DEST=%DESTDIR%\DxfDwgThumb.dll"
+set "DESTDIR=%LOCALAPPDATA%\CADThumb"
+set "DEST=%DESTDIR%\CADThumb.dll"
 
 taskkill /f /im prevhost.exe >nul 2>&1
 ping -n 2 127.0.0.1 >nul
@@ -20,7 +20,7 @@ if exist "%DEST%" (
   reg delete "HKCU\Software\Classes\.stl\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
   reg delete "HKCU\Software\Classes\.step\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
   reg delete "HKCU\Software\Classes\.stp\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}" /f >nul 2>&1
-  reg delete "HKCU\Software\DxfDwgThumb" /f >nul 2>&1
+  reg delete "HKCU\Software\CADThumb" /f >nul 2>&1
 )
 
 ping -n 2 127.0.0.1 >nul

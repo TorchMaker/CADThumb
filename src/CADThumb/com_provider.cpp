@@ -36,7 +36,7 @@ namespace {
 const wchar_t* const kClsidStr = L"{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kThumbShellEx = L"{E357FCCD-A995-4576-B01F-234630154E96}";
 const wchar_t* const kCacheVersion = L"v4";
-const wchar_t* const kBackupKey = L"Software\\DxfDwgThumb\\Backup";
+const wchar_t* const kBackupKey = L"Software\\CADThumb\\Backup";
 const wchar_t* const kClsidKey = L"Software\\Classes\\CLSID\\{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}";
 const wchar_t* const kClsidInprocKey =
     L"Software\\Classes\\CLSID\\{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}\\InprocServer32";
@@ -299,7 +299,7 @@ std::wstring CacheDir() {
     }
     if (base.empty()) return std::wstring();
     if (base.back() != L'\\') base.push_back(L'\\');
-    base += L"DxfDwgThumb\\cache";
+    base += L"CADThumb\\cache";
     const int rc = SHCreateDirectoryExW(nullptr, base.c_str(), nullptr);
     if (rc != ERROR_SUCCESS && rc != ERROR_ALREADY_EXISTS && rc != ERROR_FILE_EXISTS) {
         return std::wstring();
@@ -719,7 +719,7 @@ extern "C" HRESULT STDAPICALLTYPE DllRegisterServer() {
             return E_FAIL;
         }
     }
-    RegSetString(HKEY_CURRENT_USER, L"Software\\DxfDwgThumb", L"InstallPath", module);
+    RegSetString(HKEY_CURRENT_USER, L"Software\\CADThumb", L"InstallPath", module);
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return S_OK;
 }
@@ -729,7 +729,7 @@ extern "C" HRESULT STDAPICALLTYPE DllUnregisterServer() {
         RestoreExistingHandler(kExts[i], kBackupPrefixes[i]);
     }
     DeleteTree(HKEY_CURRENT_USER, kClsidKey);
-    DeleteTree(HKEY_CURRENT_USER, L"Software\\DxfDwgThumb");
+    DeleteTree(HKEY_CURRENT_USER, L"Software\\CADThumb");
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return S_OK;
 }

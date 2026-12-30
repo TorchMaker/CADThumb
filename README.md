@@ -1,8 +1,8 @@
-# DxfDwgThumb — Windows 资源管理器 DXF/DWG/STL/STEP 缩略图扩展
+# CADThumb — Windows 资源管理器 DXF/DWG/STL/STEP 缩略图扩展
 
 在文件夹里直接看到 `.dxf` / `.dwg` / `.stl` / `.step` / `.stp` 的内容缩略图（类似 SolidWorks 显示模型预览），不需要打开 CAD/切片/建模软件，也不是独立查看器。
 
-- 形态：单个原生 x64 COM DLL（`dist\DxfDwgThumb.dll`，5,405,184 字节≈5.15 MB，静态链接 C/C++ 运行库，不依赖 VC 运行库）。
+- 形态：单个原生 x64 COM DLL（`dist\CADThumb.dll`，5,405,696 字节≈5.15 MB，静态链接 C/C++ 运行库，不依赖 VC 运行库）。
 - 语言：C++17，GDI+ 抗锯齿渲染；[libdxfrw](third_party/libdxfrw) 解析 DXF/DWG，内置 STL/STEP 解析器。
 - 已安装：本机当前用户已安装并生效，注册在 `HKCU`（无需管理员权限、无需常驻进程，只在资源管理器请求缩略图时由系统 `prevhost.exe` 载入）。
 
@@ -16,9 +16,9 @@
 
 ## 安装 / 卸载 / 拷到别的电脑
 
-- 安装：双击 `dist\install.bat`（复制 DLL 到 `%LOCALAPPDATA%\DxfDwgThumb\`，注册 `HKCU\Software\Classes` 下 `.dxf` / `.dwg` / `.stl` / `.step` / `.stp` 的缩略图处理器并通知 Shell 刷新）。支持 `--quiet` 跳过按任意键。
-- 卸载：双击 `dist\uninstall.bat`，移除注册表项和 `%LOCALAPPDATA%\DxfDwgThumb`。
-- 迁移到另一台电脑：复制整个 `dist` 文件夹（至少 `DxfDwgThumb.dll`、`install.bat`、`uninstall.bat`、`licenses`），运行 `install.bat` 即可，无需管理员权限。
+- 安装：双击 `dist\install.bat`（复制 DLL 到 `%LOCALAPPDATA%\CADThumb\`，注册 `HKCU\Software\Classes` 下 `.dxf` / `.dwg` / `.stl` / `.step` / `.stp` 的缩略图处理器并通知 Shell 刷新）。支持 `--quiet` 跳过按任意键。
+- 卸载：双击 `dist\uninstall.bat`，移除注册表项和 `%LOCALAPPDATA%\CADThumb`。
+- 迁移到另一台电脑：复制整个 `dist` 文件夹（至少 `CADThumb.dll`、`install.bat`、`uninstall.bat`、`licenses`），运行 `install.bat` 即可，无需管理员权限。
 - 卸载后资源管理器可能因系统缩略图缓存短暂仍显示旧图，刷新文件夹或重启资源管理器后恢复原图标。
 
 ## 验证结果
@@ -66,7 +66,7 @@
 
 ## 缓存
 
-- 位置：`%LOCALAPPDATA%\DxfDwgThumb\cache\<key>.png`，可随时删除，下次访问自动重建。
+- 位置：`%LOCALAPPDATA%\CADThumb\cache\<key>.png`，可随时删除，下次访问自动重建。
 - key 含版本、请求像素尺寸、规范化路径、文件大小与修改时间（无路径时用内容哈希），文件改动后自动失效。
 - 自动维护：超过 4000 个时保留最新 3000 个；超过 75 天未访问的删除。
 - 写入采用临时文件 + 原子替换，多进程并发读取安全。
@@ -75,18 +75,18 @@
 
 ```
 dist/                     可直接使用的成品
-  DxfDwgThumb.dll         已编译的 x64 扩展
+  CADThumb.dll         已编译的 x64 扩展
   install.bat             当前用户安装
   uninstall.bat           当前用户卸载
   licenses/               GPL-2.0 与 Unicode-3.0 许可证文本
-src/DxfDwgThumb/          扩展源码（GPL-2.0-or-later）
+src/CADThumb/          扩展源码（GPL-2.0-or-later）
   cad_document.h          图元与文档数据结构
   cad_parser.cpp          libdxfrw 解析适配（DXF/DWG → 文档）
   cad_render.h / .cpp     几何展开、自动取景、GDI+ 渲染、PNG 缓存读写
   model_document.h        STL/STEP 模型数据结构（三角面 / 3D 曲线）
   model_parser.cpp        STL（二进制+ASCII）与 STEP（ISO-10303-21 DATA、B-rep 面三角化）解析器
   model_render.h / .cpp   STL/STEP 着色 z-buffer 渲染、STEP 线框回退渲染
-  DxfDwgThumb.def         MSVC 链接导出表（DllGetClassObject 等 4 个入口）
+  CADThumb.def         MSVC 链接导出表（DllGetClassObject 等 4 个入口）
   com_provider.cpp        IThumbnailProvider (+ IInitializeWithStream/File/Item)、
                           工厂、HKCU 注册/备份/恢复、PNG 缓存、DllMain 与导出
 tests/                    开发验证用命令行工具
@@ -95,12 +95,12 @@ tests/                    开发验证用命令行工具
   test_shell.cpp          经 Shell IShellItemImageFactory 或直接 COM 取缩略图
   probe_dwg.cpp           打印 libdxfrw 诊断信息
 third_party/libdxfrw/     libdxfrw master 源码（GPL-2.0-or-later）及许可证
-scripts/build.ps1         从源码重建 dist\DxfDwgThumb.dll
+scripts/build.ps1         从源码重建 dist\CADThumb.dll
 ```
 
 ## 从源码重建
 
-当前 `dist\DxfDwgThumb.dll` 使用 MSVC x64 构建（Visual Studio 18 Community，`cl` 19.51.36257，Windows SDK 10.0.26100.0；`/std:c++17 /O2 /MT /GL /Gy /Gw`，libdxfrw 全量静态归档后 `/LTCG /OPT:REF /OPT:ICF` 链接，导出由 `src\DxfDwgThumb\DxfDwgThumb.def` 控制），成品 5,405,184 字节。
+当前 `dist\CADThumb.dll` 使用 MSVC x64 构建（Visual Studio 18 Community，`cl` 19.51.36257，Windows SDK 10.0.26100.0；`/std:c++17 /O2 /MT /GL /Gy /Gw`，libdxfrw 全量静态归档后 `/LTCG /OPT:REF /OPT:ICF` 链接，导出由 `src\CADThumb\CADThumb.def` 控制），成品 5,405,696 字节。
 
 `scripts\build.ps1` 是 64 位 MinGW-w64 GCC 构建路径（已补入 `model_parser.cpp`、`model_render.cpp`；本轮成品由 MSVC 编译，未用 MinGW 重新验证）。在 PowerShell 7 中运行：
 
@@ -109,7 +109,7 @@ scripts/build.ps1         从源码重建 dist\DxfDwgThumb.dll
 .\scripts\build.ps1 -GxxPath 'C:\w64devkit\bin\g++.exe'
 ```
 
-脚本会先按 `third_party/libdxfrw/libdxfrw_sources.cmake` 编译 `libdxfrw_master.a` 到 `build\`（已有归档则跳过），再编译 5 个应用源文件并静态链接生成 `dist\DxfDwgThumb.dll`，最后 `strip --strip-all`。
+脚本会先按 `third_party/libdxfrw/libdxfrw_sources.cmake` 编译 `libdxfrw_master.a` 到 `build\`（已有归档则跳过），再编译 5 个应用源文件并静态链接生成 `dist\CADThumb.dll`，最后 `strip --strip-all`。
 
 第三方源码中有一处 MinGW 兼容补丁：`third_party/libdxfrw/src/intern/dxfnumber.h` 把 MSVC 专有的 `_strtoll_l` 改为等价的 `static_cast<long long>(_strtoi64_l(text, end, 10, m_locale))`。
 
@@ -120,7 +120,7 @@ scripts/build.ps1         从源码重建 dist\DxfDwgThumb.dll
 - CLSID：`{5DA52D20-C3B3-4BB5-8B04-AFF5C17FE315}`（ThreadingModel = Apartment）
 - 缩略图处理器 GUID：`{E357FCCD-A995-4576-B01F-234630154E96}`
 - 注册位置：`HKCU\Software\Classes\CLSID\{5DA52D20-...}\InprocServer32`、`HKCU\Software\Classes\{.dxf,.dwg,.stl,.step,.stp}\ShellEx\{E357FCCD-A995-4576-B01F-234630154E96}`
-- 安装前已有的默认缩略图处理器按扩展名逐一备份到 `HKCU\Software\DxfDwgThumb\Backup`，卸载时恢复。
+- 安装前已有的默认缩略图处理器按扩展名逐一备份到 `HKCU\Software\CADThumb\Backup`，卸载时恢复。
 
 ## 许可证
 

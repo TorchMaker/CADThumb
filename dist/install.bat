@@ -1,11 +1,11 @@
 @echo off
 setlocal
-set "SRC=%~dp0DxfDwgThumb.dll"
-set "DESTDIR=%LOCALAPPDATA%\DxfDwgThumb"
-set "DEST=%DESTDIR%\DxfDwgThumb.dll"
+set "SRC=%~dp0CADThumb.dll"
+set "DESTDIR=%LOCALAPPDATA%\CADThumb"
+set "DEST=%DESTDIR%\CADThumb.dll"
 
 if not exist "%SRC%" (
-  echo [ERROR] DxfDwgThumb.dll not found next to install.bat.
+  echo [ERROR] CADThumb.dll not found next to install.bat.
   goto :fail
 )
 
@@ -15,7 +15,7 @@ ping -n 2 127.0.0.1 >nul
 if not exist "%DESTDIR%" mkdir "%DESTDIR%" >nul 2>&1
 copy /y "%SRC%" "%DEST%" >nul
 if errorlevel 1 (
-  echo [ERROR] Could not copy DxfDwgThumb.dll to "%DEST%".
+  echo [ERROR] Could not copy CADThumb.dll to "%DEST%".
   echo Close any open thumbnail process and run install.bat again.
   goto :fail
 )
